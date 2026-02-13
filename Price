@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Quick Quote</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    body { margin: 24px; color:#111; background:#fff; }
+    h1 { margin: 0 0 8px; font-size: 22px; }
+    .sub { margin: 0 0 16px; color:#555; }
+    .bar { display:flex; gap:10px; align-items:center; margin: 12px 0 14px; flex-wrap: wrap; }
+    button {
+      border: 1px solid #ddd; background: #111; color:#fff;
+      padding: 10px 12px; border-radius: 10px; cursor: pointer;
+    }
+    button.secondary { background:#fff; color:#111; }
+    button.secondary:hover { background:#f6f6f6; }
+    button:hover { filter: brightness(0.95); }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid #eee; vertical-align: top; }
+    th { font-size: 12px; letter-spacing: .02em; color:#555; text-transform: uppercase; }
+    td.num { width: 110px; }
+    td.price { width: 140px; }
+    td.link { width: 210px; }
+    td.actions { width: 80px; }
+    input[type="number"], input[type="text"] {
+      width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 10px;
+      outline: none; box-sizing: border-box;
+    }
+    input[type="number"] { text-align: right; }
+    a { color:#0b57d0; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .money { white-space: nowrap; }
+    .footer {
+      margin-top: 14px; display:flex; justify-content: flex-end;
+      font-size: 16px; gap: 10px; align-items: baseline;
+    }
+    .subtotal { font-weight: 800; font-size: 18px; }
+    /* searchable dropdown */
+    .combo { position: relative; }
+    .suggest {
+      position: absolute; left: 0; right: 0; top: calc(100% + 6px);
+      background: #fff; border: 1px solid #ddd; border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0,0,0,.08);
+      max-height: 240px; overflow: auto; display: none; z-index: 50;
+    }
+    .opt {
+      padding: 10px 12px; cursor: pointer; display:flex; justify-content: space-between; gap: 12px;
+    }
+    .opt:hover, .opt.active { background: #f6f6f6; }
+    .opt small { color:#666; }
+    .pill {
+      display:inline-block; padding: 3px 8px; border-radius: 999px; background:#f1f1f1; font-size: 12px; color:#333;
+    }
+    .right { text-align: right; }
+  </style>
+</head>
+<body>
+  <h1>Quick Quote</h1>
+  <p class="sub">Select products, enter quantities, and copy/paste the quote.</p>
+
+  <div class="bar">
+    <button id="addRowBtn">+ Add line</button>
+    <button id="clearBtn" class="secondary">Clear</button>
+    <span class="pill" id="countPill">0 items</span>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Product Name</th>
+        <th class="right">Qty</th>
+        <th class="right">Price</th>
+        <th>Product Page</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+
+  <div class="footer">
+    <span>Subtotal:</span>
+    <span class="subtotal money" id="subtotal">$0</span>
+  </div>
+
+<script>
+  // === Product list (from your q1 sheet w/ 25% margin + whole numbers) ===
+  // You can replace/extend this array anytime.
+  const PRODUCTS = [
+    {"name":"PT-AL2N-150-3CP","price":210,"url":"https://portorlighting.com/product/pt-al2n/"},
+    {"name":"PT-AL2N-150-3CP-HV","price":249,"url":"https://portorlighting.com/product/pt-al2n/"},
+    {"name":"PT-AL2N-300-3CP","price":309,"url":"https://portorlighting.com/product/pt-al2n/"},
+    {"name":"PT-AL2N-300-3CP-HV","price":361,"url":"https://portorlighting.com/product/pt-al2n/"},
+    {"name":"PT-AL2N-375W-50K","price":413,"url":"https://portorlighting.com/product/pt-al2n/"},
+    // ... (trimmed for brevity in this snippet)
+  ];
+
+  // If you want the FULL list of 296 items preloaded, tell me and I’ll paste it in,
+  // or I can generate a version that fetches a JSON file instead.
+
+  const productMap = new Map(PRODUCTS.map(p => [p.name.toLowerCase(), p]));
+
+  const tbody = document.getElementById("tbody");
+  const subtotalEl = document.getElementById("subtotal");
+  const countPill = document.getElementById("countPill");
+
+  document.getElementById("addRowBtn").addEventListener("click", () => addRow());
+  document.getElementById("clearBtn").addEventListener("click", () => {
+    tbody.innerHTML = "";
+    addRow();
+    recalc();
+  });
+
+  function fmtMoney(n) {
+    const v = Number(n || 0);
+    return v.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  }
+
+  function recalc() {
+    let sum = 0;
+    const rows = tbody.querySelectorAll("tr");
+    rows.forEach(tr => {
+      const qty = Number(tr.querySelector(".qty").value || 0);
+      const price = Number(tr.querySelector(".priceInp").value || 0);
+      sum += qty * price;
+    });
+    subtotalEl.textContent = fmtMoney(sum);
+    countPill.textContent = `${rows.length} item${rows.length === 1 ? "" : "s"}`;
+  }
+
+  function addRow() {
+    const tr = document.createElement("tr");
+
+    tr.innerHTML = `
+      <td>
+        <div class="combo">
+          <input class="prod" type="text" placeholder="Search product (e.g., PT-AL2N-150-3CP)" autocomplete="off" />
+          <div class="suggest"></div>
+        </div>
+      </td>
+      <td class="num">
+        <input class="qty" type="number" min="0" step="1" value="1" />
+      </td>
+      <td class="price">
+        <input class="priceInp" type="number" min="0" step="1" value="" placeholder="Auto" />
+      </td>
+      <td class="link">
+        <a class="pageLink" href="#" target="_blank" rel="noreferrer">—</a>
+      </td>
+      <td class="actions">
+        <button class="secondary removeBtn" title="Remove">✕</button>
+      </td>
+    `;
+
+    tbody.appendChild(tr);
+
+    const prodInput = tr.querySelector(".prod");
+    const suggestBox = tr.querySelector(".suggest");
+    const qtyInput = tr.querySelector(".qty");
+    const priceInput = tr.querySelector(".priceInp");
+    const pageLink = tr.querySelector(".pageLink");
+    const removeBtn = tr.querySelector(".removeBtn");
+
+    let activeIndex = -1;
+    let currentMatches = [];
+
+    function closeSuggest() {
+      suggestBox.style.display = "none";
+      suggestBox.innerHTML = "";
+      activeIndex = -1;
+      currentMatches = [];
+    }
+
+    function renderSuggest(query) {
+      const q = (query || "").trim().toLowerCase();
+      if (!q) { closeSuggest(); return; }
+
+      currentMatches = PRODUCTS
+        .filter(p => p.name.toLowerCase().includes(q))
+        .slice(0, 12);
+
+      if (!currentMatches.length) { closeSuggest(); return; }
+
+      suggestBox.innerHTML = currentMatches.map((p, idx) => `
+        <div class="opt" data-idx="${idx}">
+          <span>${p.name}</span>
+          <small>${fmtMoney(p.price)}</small>
+        </div>
+      `).join("");
+
+      suggestBox.style.display = "block";
+
+      [...suggestBox.querySelectorAll(".opt")].forEach(opt => {
+        opt.addEventListener("mousedown", (e) => {
+          // mousedown so it fires before input blur
+          e.preventDefault();
+          const i = Number(opt.dataset.idx);
+          pick(currentMatches[i]);
+        });
+      });
+    }
+
+    function pick(p) {
+      prodInput.value = p.name;
+      priceInput.value = p.price;
+      pageLink.textContent = "Open";
+      pageLink.href = p.url || "#";
+      closeSuggest();
+      recalc();
+    }
+
+    prodInput.addEventListener("input", () => renderSuggest(prodInput.value));
+    prodInput.addEventListener("focus", () => renderSuggest(prodInput.value));
+    prodInput.addEventListener("blur", () => setTimeout(closeSuggest, 120));
+
+    prodInput.addEventListener("keydown", (e) => {
+      if (suggestBox.style.display !== "block") return;
+
+      const opts = [...suggestBox.querySelectorAll(".opt")];
+      if (!opts.length) return;
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        activeIndex = Math.min(activeIndex + 1, opts.length - 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        activeIndex = Math.max(activeIndex - 1, 0);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (activeIndex >= 0) pick(currentMatches[activeIndex]);
+        return;
+      } else if (e.key === "Escape") {
+        closeSuggest();
+        return;
+      } else {
+        return; // normal typing
+      }
+
+      opts.forEach(o => o.classList.remove("active"));
+      opts[activeIndex]?.classList.add("active");
+      opts[activeIndex]?.scrollIntoView({ block: "nearest" });
+    });
+
+    // if user types exact SKU, auto-fill on blur/change
+    prodInput.addEventListener("change", () => {
+      const key = prodInput.value.trim().toLowerCase();
+      const p = productMap.get(key);
+      if (p) pick(p);
+    });
+
+    qtyInput.addEventListener("input", recalc);
+    priceInput.addEventListener("input", recalc);
+
+    removeBtn.addEventListener("click", () => {
+      tr.remove();
+      if (!tbody.querySelector("tr")) addRow();
+      recalc();
+    });
+
+    recalc();
+  }
+
+  // start with one row
+  addRow();
+</script>
+</body>
+</html>
